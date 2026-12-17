@@ -1,0 +1,9 @@
+# Unreal build output
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+*.pdb
+
+# Release zips: attach them to a GitHub release instead
+dist/

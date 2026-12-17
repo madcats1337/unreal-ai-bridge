@@ -1,0 +1,35 @@
+Unreal AI Bridge {VERSION}
+Lets Claude (or another AI) control the Unreal Editor: levels, actors, Blueprints, materials, assets,
+settings, Python and more.
+
+Needs: Windows and Unreal Engine {ENGINES} from the Epic Games Launcher.
+
+
+INSTALL
+
+1. Extract this zip anywhere.
+2. Close Unreal Editor. Double-click Install.bat and pick your project's .uproject file.
+   It installs the build that matches your project's engine version.
+   If Windows warns about a file from the internet, choose "More info", then "Run anyway".
+   By hand instead: copy the UnrealAIBridge folder from the UE folder that matches your engine
+   (for example UE5.5\UnrealAIBridge) into YourProject\Plugins\.
+3. Open the project. The Output Log should show:
+   LogAIBridge: MCP server listening at http://127.0.0.1:8000/mcp
+
+
+CONNECT CLAUDE
+
+In Unreal's console (press the ` key), run one of:
+
+  AIBridge.GenerateClientConfig ClaudeCode
+      For Claude Code. Then start Claude Code in your project folder.
+
+  AIBridge.GenerateClientConfig ClaudeDesktop
+      For the Claude desktop app. Follow what it prints. Needs Node.js 18 or later (nodejs.org).
+
+Or chat inside Unreal: Tools > AI Assistant. That needs your own Anthropic API credentials;
+README.md explains how.
+
+
+The full guide is README.md in YourProject\Plugins\UnrealAIBridge.
+The AI can change or delete things in your project, so use source control or keep backups.
