@@ -93,27 +93,80 @@ namespace AIBridgeMcpPrivate
 		return nullptr;
 	}
 
-	/** True for localhost / 127.x / ::1, with or without a port. */
+	/** True for an IPv4 literal in 127.0.0.0/8: exactly four decimal octets, so names like 127.example.com don't match. */
+	static bool IsLoopbackIPv4(const FString& Host)
+	{
+		TArray<FString> Octets;
+		Host.ParseIntoArray(Octets, TEXT("."), false);
+		if (Octets.Num() != 4 || Octets[0] != TEXT("127"))
+		{
+			return false;
+		}
+		for (const FString& Octet : Octets)
+		{
+			if (Octet.IsEmpty() || Octet.Len() > 3)
+			{
+				return false;
+			}
+			for (const TCHAR Char : Octet)
+			{
+				if (!FChar::IsDigit(Char))
+				{
+					return false;
+				}
+			}
+			if (FCString::Atoi(*Octet) > 255)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * True when a Host or Origin host (with or without a port) can only mean this machine: localhost, *.localhost
+	 * (browsers never look those up in DNS), [::1] or a 127.x.y.z literal. Anything else, including DNS names that
+	 * merely start with "127.", is refused: that is what stops DNS rebinding.
+	 */
 	static bool IsLocalHostName(const FString& InHost)
 	{
 		FString Host = InHost.TrimStartAndEnd().ToLower();
+		if (Host == TEXT("::1"))
+		{
+			return true;
+		}
 		if (Host.StartsWith(TEXT("[")))
 		{
 			int32 End = INDEX_NONE;
-			if (Host.FindChar(TEXT(']'), End))
+			if (!Host.FindChar(TEXT(']'), End))
 			{
-				Host = Host.Mid(1, End - 1);
+				return false;
 			}
+			const FString Rest = Host.Mid(End + 1);
+			if (!Rest.IsEmpty() && !Rest.StartsWith(TEXT(":")))
+			{
+				return false;
+			}
+			return Host.Mid(1, End - 1) == TEXT("::1");
 		}
-		else
+		int32 Colon = INDEX_NONE;
+		if (Host.FindChar(TEXT(':'), Colon))
 		{
-			int32 Colon = INDEX_NONE;
-			if (Host.FindLastChar(TEXT(':'), Colon) && Host.Find(TEXT(":")) == Colon)
+			const FString Port = Host.Mid(Colon + 1);
+			for (const TCHAR Char : Port)
 			{
-				Host.LeftInline(Colon);
+				if (!FChar::IsDigit(Char))
+				{
+					return false;
+				}
 			}
+			Host.LeftInline(Colon);
 		}
-		return Host == TEXT("localhost") || Host == TEXT("::1") || Host.StartsWith(TEXT("127.")) || Host.EndsWith(TEXT(".localhost"));
+		if (Host == TEXT("localhost") || (Host.EndsWith(TEXT(".localhost")) && Host.Len() > 10))
+		{
+			return true;
+		}
+		return IsLoopbackIPv4(Host);
 	}
 
 	static bool IsLocalOrigin(const FString& Origin)
@@ -137,7 +190,7 @@ namespace AIBridgeMcpPrivate
 	{
 		if (!Request.PeerAddress.IsValid())
 		{
-			return true;
+			return false; // Unknown caller: refuse rather than assume it is local.
 		}
 		const FString Ip = Request.PeerAddress->ToString(false).ToLower();
 		return Ip.StartsWith(TEXT("127.")) || Ip == TEXT("::1") || Ip.StartsWith(TEXT("::ffff:127.")) || Ip == TEXT("0:0:0:0:0:0:0:1");
@@ -393,15 +446,13 @@ bool FAIBridgeMcpServer::ValidateRequest(const FHttpServerRequest& Request, int3
 			OutError = TEXT("Only local connections are allowed.");
 			return false;
 		}
-		// DNS rebinding protection: the Host header must name this machine.
-		if (const FString* Host = AIBridgeMcpPrivate::FindHeader(Request, TEXT("Host")))
+		// DNS rebinding protection: the Host header must be there and name this machine.
+		const FString* Host = AIBridgeMcpPrivate::FindHeader(Request, TEXT("Host"));
+		if (!Host || !AIBridgeMcpPrivate::IsLocalHostName(*Host))
 		{
-			if (!AIBridgeMcpPrivate::IsLocalHostName(*Host))
-			{
-				OutStatus = 403;
-				OutError = TEXT("Host not allowed.");
-				return false;
-			}
+			OutStatus = 403;
+			OutError = TEXT("Host not allowed.");
+			return false;
 		}
 		// Browsers send Origin; only local pages may talk to the editor.
 		if (const FString* Origin = AIBridgeMcpPrivate::FindHeader(Request, TEXT("Origin")))
@@ -445,6 +496,14 @@ bool FAIBridgeMcpServer::HandleHttpRequest(const FHttpServerRequest& Request, co
 		TUniquePtr<FHttpServerResponse> Response = AIBridgeMcpPrivate::MakeEmptyResponse(EHttpServerResponseCodes::BadMethod);
 		Response->Headers.Add(TEXT("Allow"), TArray<FString>{ TEXT("POST") });
 		OnComplete(MoveTemp(Response));
+		return true;
+	}
+
+	// Browsers can't send application/json to another site without a CORS preflight, which this server never grants.
+	const FString* ContentType = AIBridgeMcpPrivate::FindHeader(Request, TEXT("Content-Type"));
+	if (!ContentType || !ContentType->TrimStartAndEnd().StartsWith(TEXT("application/json"), ESearchCase::IgnoreCase))
+	{
+		OnComplete(AIBridgeMcpPrivate::MakeRpcErrorResponse(-32600, TEXT("Content-Type must be application/json."), EHttpServerResponseCodes::UnsupportedMedia));
 		return true;
 	}
 

@@ -328,9 +328,9 @@ namespace AIBridgeAssetToolsPrivate
 			});
 
 		Set.AddTool(TEXT("import_files"),
-			TEXT("Imports files from disk as assets (meshes, textures, audio, etc.) without dialogs. Returns the created asset paths."),
+			TEXT("Imports files from disk as assets (meshes, textures, audio, etc.) without dialogs. Returns the created asset paths. Files must be inside the project folder unless the user turned on 'Allow File Access Outside Project'."),
 			FAIBridgeSchema()
-				.StrArray(TEXT("files"), TEXT("Absolute file paths, or paths relative to the project folder."), true)
+				.StrArray(TEXT("files"), TEXT("Paths relative to the project folder, or absolute paths inside it."), true)
 				.Str(TEXT("destination"), TEXT("Content folder to import into, e.g. /Game/Imported."), true)
 				.Bool(TEXT("replace_existing"), TEXT("Overwrite assets with the same name. Default true."))
 				.Bool(TEXT("save"), TEXT("Save the imported assets. Default true.")),
@@ -345,7 +345,13 @@ namespace AIBridgeAssetToolsPrivate
 				TArray<FString> Missing;
 				for (const FString& File : Args.GetStringArray(TEXT("files")))
 				{
-					const FString Absolute = FPaths::IsRelative(File) ? FPaths::ConvertRelativePathToFull(AIBridge::GetProjectDir() / File) : File;
+					// Same rule as the file tools: only inside the project unless the user allows more.
+					FString Absolute;
+					FString PathError;
+					if (!AIBridge::ResolveFilePath(File, Absolute, PathError))
+					{
+						return FAIBridgeResult::Error(PathError);
+					}
 					if (!FPaths::FileExists(Absolute))
 					{
 						Missing.Add(Absolute);

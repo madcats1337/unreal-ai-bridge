@@ -125,7 +125,8 @@ Launch options: `-AIBridgeStartServer`, `-AIBridgeNoServer`, `-AIBridgePort=8001
 Giving AI full control means it can run any code in your editor (Python), change or delete assets, and write files. So:
 
 - Commit or back up your project before long AI sessions, and review the changes after.
-- The server only listens on `127.0.0.1`. It rejects requests whose `Host` or `Origin` isn't local, which blocks websites and DNS-rebinding tricks. Any program running on your PC can still connect, so set **Auth Token** if that matters to you; `GenerateClientConfig` puts the token in the client config.
+- The server only listens on `127.0.0.1` and only accepts JSON requests whose `Host` and `Origin` name this machine, which blocks websites and DNS-rebinding tricks. Any program running on your PC can still connect, so set **Auth Token** if that matters to you. `GenerateClientConfig` never writes the token into project files: the Claude Code entry reads it from the `UNREAL_MCP_TOKEN` environment variable, and for other clients it tells you where to add it.
+- **Allow File Access Outside Project** (off by default) keeps the file and import tools inside the project folder. It's a guardrail, not a sandbox: editor Python can reach any file.
 - In Claude Code, every call goes through the `call_tool` tool, so approving it once approves all editor actions for that session.
 
 ## Extending

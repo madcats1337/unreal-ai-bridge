@@ -73,8 +73,9 @@ namespace AIBridgeClientConfigPrivate
 		Entry->SetArrayField(TEXT("args"), { MakeShared<FJsonValueString>(Target), MakeShared<FJsonValueString>(Url) });
 		if (!AuthToken.IsEmpty())
 		{
+			// A placeholder: the token itself shouldn't end up in the editor log.
 			TSharedPtr<FJsonObject> Env = MakeShared<FJsonObject>();
-			Env->SetStringField(TEXT("UNREAL_MCP_TOKEN"), AuthToken);
+			Env->SetStringField(TEXT("UNREAL_MCP_TOKEN"), TEXT("<your Auth Token>"));
 			Entry->SetObjectField(TEXT("env"), Env);
 		}
 		TSharedPtr<FJsonObject> Servers = MakeShared<FJsonObject>();
@@ -85,10 +86,11 @@ namespace AIBridgeClientConfigPrivate
 		OutMessage = FString::Printf(
 			TEXT("Claude desktop app: copied the bridge to %s.%s\n")
 			TEXT("In the app, open Settings > Developer > Edit Config, merge this into claude_desktop_config.json, then quit the app fully and reopen it:\n%s\n")
-			TEXT("The bridge keeps running while the editor is closed; the tools work whenever the editor is open."),
+			TEXT("The bridge keeps running while the editor is closed; the tools work whenever the editor is open.%s"),
 			*Target,
 			Node.IsEmpty() ? TEXT(" Node.js was not found: install Node.js 18 or later first.") : TEXT(""),
-			*AIBridge::JsonToString(Root, true));
+			*AIBridge::JsonToString(Root, true),
+			AuthToken.IsEmpty() ? TEXT("") : TEXT("\nReplace <your Auth Token> with the token from Editor Preferences > Plugins > Unreal AI Bridge."));
 		return true;
 	}
 
@@ -136,63 +138,62 @@ namespace AIBridgeClientConfigPrivate
 		return true;
 	}
 
-	static TSharedPtr<FJsonObject> MakeHeaders(const FString& AuthToken)
+	/** Where to put the Auth Token by hand, for clients whose project config can't reference an environment variable. */
+	static FString TokenNote(const FString& Client, const FString& AuthToken)
 	{
-		if (AuthToken.IsEmpty())
-		{
-			return nullptr;
-		}
-		TSharedPtr<FJsonObject> Headers = MakeShared<FJsonObject>();
-		Headers->SetStringField(TEXT("Authorization"), TEXT("Bearer ") + AuthToken);
-		return Headers;
+		return AuthToken.IsEmpty()
+			? FString()
+			: FString::Printf(TEXT(" Your Auth Token is not in that file, since project files often get committed: add the header \"Authorization: Bearer <your token>\" in %s's MCP settings."), *Client);
 	}
 
 	static bool WriteClient(const FString& Client, const FString& Url, const FString& AuthToken, FString& OutMessage)
 	{
+		// Project files often get committed, so the Auth Token itself is never written into them.
 		const FString ProjectDir = AIBridge::GetProjectDir();
-		const TSharedPtr<FJsonObject> Headers = MakeHeaders(AuthToken);
 
 		if (Client.Equals(TEXT("ClaudeCode"), ESearchCase::IgnoreCase))
 		{
 			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
 			Entry->SetStringField(TEXT("type"), TEXT("http"));
 			Entry->SetStringField(TEXT("url"), Url);
-			if (Headers.IsValid())
+			if (!AuthToken.IsEmpty())
 			{
+				// Claude Code expands ${VAR} in .mcp.json.
+				TSharedPtr<FJsonObject> Headers = MakeShared<FJsonObject>();
+				Headers->SetStringField(TEXT("Authorization"), TEXT("Bearer ${UNREAL_MCP_TOKEN}"));
 				Entry->SetObjectField(TEXT("headers"), Headers);
 			}
-			return MergeJsonConfig(ProjectDir + TEXT(".mcp.json"), TEXT("mcpServers"), Entry, OutMessage);
+			const bool bOk = MergeJsonConfig(ProjectDir + TEXT(".mcp.json"), TEXT("mcpServers"), Entry, OutMessage);
+			if (bOk && !AuthToken.IsEmpty())
+			{
+				OutMessage += TEXT(" It reads your Auth Token from the UNREAL_MCP_TOKEN environment variable: set that before starting Claude Code.");
+			}
+			return bOk;
 		}
 		if (Client.Equals(TEXT("Cursor"), ESearchCase::IgnoreCase))
 		{
 			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
 			Entry->SetStringField(TEXT("url"), Url);
-			if (Headers.IsValid())
-			{
-				Entry->SetObjectField(TEXT("headers"), Headers);
-			}
-			return MergeJsonConfig(ProjectDir + TEXT(".cursor/mcp.json"), TEXT("mcpServers"), Entry, OutMessage);
+			const bool bOk = MergeJsonConfig(ProjectDir + TEXT(".cursor/mcp.json"), TEXT("mcpServers"), Entry, OutMessage);
+			OutMessage += bOk ? TokenNote(TEXT("Cursor"), AuthToken) : FString();
+			return bOk;
 		}
 		if (Client.Equals(TEXT("VSCode"), ESearchCase::IgnoreCase))
 		{
 			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
 			Entry->SetStringField(TEXT("type"), TEXT("http"));
 			Entry->SetStringField(TEXT("url"), Url);
-			if (Headers.IsValid())
-			{
-				Entry->SetObjectField(TEXT("headers"), Headers);
-			}
-			return MergeJsonConfig(ProjectDir + TEXT(".vscode/mcp.json"), TEXT("servers"), Entry, OutMessage);
+			const bool bOk = MergeJsonConfig(ProjectDir + TEXT(".vscode/mcp.json"), TEXT("servers"), Entry, OutMessage);
+			OutMessage += bOk ? TokenNote(TEXT("VSCode"), AuthToken) : FString();
+			return bOk;
 		}
 		if (Client.Equals(TEXT("Gemini"), ESearchCase::IgnoreCase))
 		{
 			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
 			Entry->SetStringField(TEXT("httpUrl"), Url);
-			if (Headers.IsValid())
-			{
-				Entry->SetObjectField(TEXT("headers"), Headers);
-			}
-			return MergeJsonConfig(ProjectDir + TEXT(".gemini/settings.json"), TEXT("mcpServers"), Entry, OutMessage);
+			const bool bOk = MergeJsonConfig(ProjectDir + TEXT(".gemini/settings.json"), TEXT("mcpServers"), Entry, OutMessage);
+			OutMessage += bOk ? TokenNote(TEXT("Gemini"), AuthToken) : FString();
+			return bOk;
 		}
 		if (Client.Equals(TEXT("Codex"), ESearchCase::IgnoreCase))
 		{
@@ -202,18 +203,14 @@ namespace AIBridgeClientConfigPrivate
 				OutMessage = FString::Printf(TEXT("%s already exists; add this by hand:\n[mcp_servers.%s]\nurl = \"%s\""), *Path, FAIBridgeMcpServer::ClientServerName, *Url);
 				return false;
 			}
-			FString Toml = FString::Printf(TEXT("[mcp_servers.%s]\nurl = \"%s\"\n"), FAIBridgeMcpServer::ClientServerName, *Url);
-			if (!AuthToken.IsEmpty())
-			{
-				Toml += FString::Printf(TEXT("http_headers = { Authorization = \"Bearer %s\" }\n"), *AuthToken);
-			}
+			const FString Toml = FString::Printf(TEXT("[mcp_servers.%s]\nurl = \"%s\"\n"), FAIBridgeMcpServer::ClientServerName, *Url);
 			IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
 			if (!FFileHelper::SaveStringToFile(Toml, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 			{
 				OutMessage = FString::Printf(TEXT("Could not write %s."), *Path);
 				return false;
 			}
-			OutMessage = FString::Printf(TEXT("Wrote %s"), *Path);
+			OutMessage = FString::Printf(TEXT("Wrote %s."), *Path) + TokenNote(TEXT("Codex"), AuthToken);
 			return true;
 		}
 		if (Client.Equals(TEXT("ClaudeDesktop"), ESearchCase::IgnoreCase))

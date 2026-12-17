@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
-	"Version": 1,
-	"VersionName": "1.0.0",
+	"Version": 2,
+	"VersionName": "1.0.1",
 	"FriendlyName": "Unreal AI Bridge",
 	"Description": "Gives AI full control of the Unreal Editor. Runs an MCP server for Claude Code and other MCP clients (compatible with Epic's unreal-mcp skill) and adds an in-editor Claude chat. Actors, levels, assets, Blueprints and their graphs, materials, any UObject property or function, Python, console, Play-In-Editor, screenshots, Live Coding, project files and settings.",
 	"Category": "AI",
